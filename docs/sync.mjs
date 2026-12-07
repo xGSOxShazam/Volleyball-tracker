@@ -8,7 +8,7 @@ export function createGitHubSync({ fetcher = fetch } = {}) {
         cache: 'no-store',
         redirect: 'error',
         headers: {
-          Accept: 'application/vnd.github+json',
+          Accept: options.headers?.Accept ?? 'application/vnd.github+json',
           Authorization: `Bearer ${token}`,
           'X-GitHub-Api-Version': '2022-11-28',
           ...(options.body ? { 'Content-Type': 'application/json' } : {}),
@@ -28,14 +28,28 @@ export function createGitHubSync({ fetcher = fetch } = {}) {
     if (!isPrivate) throw new Error('Sync requires a private repository.');
     const path = `${repoPath}/contents/volleyball-events.json`;
     for (let attempt = 0; attempt < 4; attempt++) {
-      const response = await request(`${path}?ref=${encodeURIComponent(branch)}`);
+      const filePath = `${path}?ref=${encodeURIComponent(branch)}`;
+      const response = await request(filePath, {
+        headers: { Accept: 'application/vnd.github.object+json' },
+      });
       let remote = [];
       let sha;
       if (response.ok) {
         const file = await response.json();
-        if (file.type !== 'file' || file.encoding !== 'base64') throw new Error('Unexpected sync file format.');
-        const bytes = Uint8Array.from(atob(file.content), character => character.charCodeAt(0));
-        const data = JSON.parse(new TextDecoder().decode(bytes));
+        if (file.type !== 'file' || typeof file.sha !== 'string') throw new Error('Unexpected sync file format.');
+        let data;
+        if (file.encoding === 'base64') {
+          const bytes = Uint8Array.from(atob(file.content), character => character.charCodeAt(0));
+          data = JSON.parse(new TextDecoder().decode(bytes));
+        } else if (file.encoding === 'none') {
+          const blob = await request(`${repoPath}/git/blobs/${encodeURIComponent(file.sha)}`, {
+            headers: { Accept: 'application/vnd.github.raw+json' },
+          });
+          if (!blob.ok) throw new Error(`Could not read family data (${blob.status}).`);
+          data = await blob.json();
+        } else {
+          throw new Error('Unexpected sync file encoding.');
+        }
         if (data.version !== 1 || !Array.isArray(data.events) || !data.events.every(event =>
           typeof event?.id === 'string' && Number.isFinite(event.time) && typeof event.type === 'string')) {
           throw new Error('Unexpected sync data format.');

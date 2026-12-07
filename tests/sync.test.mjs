@@ -38,3 +38,19 @@ test('merges two devices after a concurrent write and preserves conflict changes
   await exchange(config, () => [local], events => assert.deepEqual(events, [local, remote]));
   assert.equal(writes, 2);
 });
+
+test('reads long activity logs through the immutable blob endpoint', async () => {
+  const { exchange } = createGitHubSync({ fetcher: async (url, options) => {
+    if (url.includes('/git/blobs/')) {
+      assert.ok(url.endsWith('/big-log'));
+      assert.equal(options.headers.Accept, 'application/vnd.github.raw+json');
+      return json({ version: 1, events: [remote] });
+    }
+    if (url.includes('/contents/')) {
+      assert.equal(options.method, undefined);
+      return json({ type: 'file', encoding: 'none', sha: 'big-log' });
+    }
+    return json({ private: true, default_branch: 'main' });
+  } });
+  await exchange(config, () => [], events => assert.deepEqual(events, [remote]));
+});
